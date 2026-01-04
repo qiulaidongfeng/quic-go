@@ -114,7 +114,7 @@ type sentPacketHandler struct {
 
 	bytesInFlight protocol.ByteCount
 
-	congestion congestion.SendAlgorithm
+	Congestion congestion.SendAlgorithm
 	rttStats   *utils.RTTStats
 	connStats  *utils.ConnectionStats
 
@@ -155,10 +155,13 @@ func NewSentPacketHandler(
 	pers protocol.Perspective,
 	qlogger qlogwriter.Recorder,
 	logger utils.Logger,
+	Congestion congestion.SendAlgorithm,
 ) SentPacketHandler {
 	// Prague requires ECN.
 	prague := cc == congestion.AlgorithmPrague && enableECN
-	congestion := congestion.NewRenoSender(rttStats, initialMaxDatagramSize, prague, qlogger)
+	if Congestion == nil {
+		Congestion = congestion.NewRenoSender(rttStats, initialMaxDatagramSize, prague, qlogger)
+	}
 
 	h := &sentPacketHandler{
 		peerCompletedAddressValidation: pers == protocol.PerspectiveServer,
@@ -177,7 +180,7 @@ func NewSentPacketHandler(
 		lostPackets:        *newLostPacketTracker(),
 		rttStats:           rttStats,
 		connStats:          connStats,
-		congestion:         congestion,
+		Congestion:         Congestion,
 		ignorePacketsBelow: ignorePacketsBelow,
 		prague:             prague,
 		perspective:        pers,
@@ -193,7 +196,7 @@ func NewSentPacketHandler(
 		}
 		h.ecnTracker = newECNTracker(ect, logger, qlogger)
 	}
-	h.connStats.CongestionWindow.Store(uint64(h.congestion.GetCongestionWindow()))
+	h.connStats.CongestionWindow.Store(uint64(h.Congestion.GetCongestionWindow()))
 	h.qlogRecoveryParametersSet(true)
 	return h
 }
@@ -209,7 +212,7 @@ func (h *sentPacketHandler) qlogRecoveryParametersSet(initial bool) {
 		TimerGranularity:        protocol.TimerGranularity,
 	}
 	if initial {
-		ev.InitialCongestionWindow = h.congestion.GetCongestionWindow()
+		ev.InitialCongestionWindow = h.Congestion.GetCongestionWindow()
 		ev.InitialRTT = h.rttStats.SmoothedRTT()
 		ev.CongestionController = "newreno"
 		if h.prague && h.enableECN {
@@ -357,7 +360,7 @@ func (h *sentPacketHandler) SentPacket(
 			h.numProbesToSend--
 		}
 	}
-	h.congestion.OnPacketSent(t, pn, size, isAckEliciting)
+	h.Congestion.OnPacketSent(t, h.bytesInFlight, pn, size, isAckEliciting)
 
 	if encLevel == protocol.Encryption1RTT && h.enableECN {
 		h.ecnTracker.SentPacket(t, pn, ecn)
@@ -404,7 +407,7 @@ func (h *sentPacketHandler) qlogMetricsUpdated() {
 			updated = true
 		}
 	}
-	if cwnd := h.congestion.GetCongestionWindow(); h.lastMetrics.CongestionWindow != int(cwnd) {
+	if cwnd := h.Congestion.GetCongestionWindow(); h.lastMetrics.CongestionWindow != int(cwnd) {
 		metricsUpdatedEvent.CongestionWindow = int(cwnd)
 		h.lastMetrics.CongestionWindow = metricsUpdatedEvent.CongestionWindow
 		updated = true
@@ -440,7 +443,7 @@ func (h *sentPacketHandler) getPacketNumberSpace(space protocol.PacketNumberSpac
 
 func (h *sentPacketHandler) ReceivedAck(ack *wire.AckFrame, encLevel protocol.EncryptionLevel, rcvTime monotime.Time) (bool /* contained 1-RTT packet */, error) {
 	acked1RTTPacket, err := h.receivedAck(ack, encLevel, rcvTime)
-	h.connStats.CongestionWindow.Store(uint64(h.congestion.GetCongestionWindow()))
+	h.connStats.CongestionWindow.Store(uint64(h.Congestion.GetCongestionWindow()))
 	return acked1RTTPacket, err
 }
 
@@ -487,7 +490,7 @@ func (h *sentPacketHandler) receivedAck(ack *wire.AckFrame, encLevel protocol.En
 				}
 				h.largestAckedTime = p.SendTime
 			}
-			h.congestion.MaybeExitSlowStart()
+			h.Congestion.MaybeExitSlowStart()
 		}
 	}
 
@@ -506,7 +509,7 @@ func (h *sentPacketHandler) receivedAck(ack *wire.AckFrame, encLevel protocol.En
 		// Only inform the ECN tracker about new 1-RTT ACKs if the ACK increases the largest acked.
 		if encLevel == protocol.Encryption1RTT && h.ecnTracker != nil && largestAcked > pnSpace.largestAcked {
 			if newECNCE := h.ecnTracker.HandleNewlyAcked(ackedPackets, int64(ack.ECT0), int64(ack.ECT1), int64(ack.ECNCE)); newECNCE > 0 {
-				h.congestion.OnECNCongestionEvent(largestAcked, newECNCE, rcvTime)
+				h.Congestion.OnECNCongestionEvent(largestAcked, newECNCE, rcvTime)
 			}
 		}
 
@@ -522,7 +525,7 @@ func (h *sentPacketHandler) receivedAck(ack *wire.AckFrame, encLevel protocol.En
 	}
 	// report spurious losses after any new congestion events from this ACK
 	for _, pn := range spuriousLosses {
-		h.congestion.OnSpuriousLoss(pn)
+		h.Congestion.OnSpuriousLoss(pn)
 	}
 	if len(ackedPackets) == 0 {
 		if len(spuriousLosses) > 0 && h.qlogger != nil {
@@ -537,7 +540,7 @@ func (h *sentPacketHandler) receivedAck(ack *wire.AckFrame, encLevel protocol.En
 	var acked1RTTPacket bool
 	for _, p := range ackedPackets {
 		if p.IncludedInBytesInFlight {
-			h.congestion.OnPacketAcked(p.PacketNumber, p.Length, priorInFlight, rcvTime)
+			h.Congestion.OnPacketAcked(p.PacketNumber, p.Length, priorInFlight, rcvTime)
 		}
 		if p.EncryptionLevel == protocol.Encryption1RTT {
 			acked1RTTPacket = true
@@ -1013,7 +1016,7 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
 				if !p.IsPathMTUProbePacket {
 					h.connStats.PacketsLost.Add(1)
 					h.connStats.BytesLost.Add(int64(p.Length))
-					h.congestion.OnCongestionEvent(pn)
+					h.Congestion.OnCongestionEvent(pn, p.Length, h.bytesInFlight)
 				}
 			}
 			// ECN validation fails if all ECN-marked packets are lost, including ACK-only packets.
@@ -1059,7 +1062,7 @@ func (h *sentPacketHandler) OnLossDetectionTimeout(now monotime.Time) error {
 		if h.qlogger != nil {
 			h.qlogMetricsUpdated()
 		}
-		h.connStats.CongestionWindow.Store(uint64(h.congestion.GetCongestionWindow()))
+		h.connStats.CongestionWindow.Store(uint64(h.Congestion.GetCongestionWindow()))
 		return nil
 	}
 
@@ -1169,7 +1172,7 @@ func (h *sentPacketHandler) GetAckFrequencyFrame(maxLen protocol.ByteCount, v pr
 		return Frame{}, false
 	}
 	// requesting the peer's own max_ack_delay doesn't change the PTO
-	return h.ackFrequency.GetFrame(h.congestion.AckElicitingThreshold(), h.rttStats.MaxAckDelay(), maxLen, v)
+	return h.ackFrequency.GetFrame(h.Congestion.AckElicitingThreshold(), h.rttStats.MaxAckDelay(), maxLen, v)
 }
 
 func (h *sentPacketHandler) SendMode(now monotime.Time) SendMode {
@@ -1193,9 +1196,9 @@ func (h *sentPacketHandler) SendMode(now monotime.Time) SendMode {
 		return h.ptoMode
 	}
 	// Only send ACKs if we're congestion limited.
-	if !h.congestion.CanSend(h.bytesInFlight) {
+	if !h.Congestion.CanSend(h.bytesInFlight) {
 		if h.logger.Debug() {
-			h.logger.Debugf("Congestion limited: bytes in flight %d, window %d", h.bytesInFlight, h.congestion.GetCongestionWindow())
+			h.logger.Debugf("Congestion limited: bytes in flight %d, window %d", h.bytesInFlight, h.Congestion.GetCongestionWindow())
 		}
 		return SendAck
 	}
@@ -1205,19 +1208,19 @@ func (h *sentPacketHandler) SendMode(now monotime.Time) SendMode {
 		}
 		return SendAck
 	}
-	if !h.congestion.HasPacingBudget(now) {
+	if !h.Congestion.HasPacingBudget(now) {
 		return SendPacingLimited
 	}
 	return SendAny
 }
 
 func (h *sentPacketHandler) TimeUntilSend() monotime.Time {
-	return h.congestion.TimeUntilSend()
+	return h.Congestion.TimeUntilSend(h.bytesInFlight)
 }
 
 func (h *sentPacketHandler) SetMaxDatagramSize(s protocol.ByteCount) {
-	h.congestion.SetMaxDatagramSize(s)
-	h.connStats.CongestionWindow.Store(uint64(h.congestion.GetCongestionWindow()))
+	h.Congestion.SetMaxDatagramSize(s)
+	h.connStats.CongestionWindow.Store(uint64(h.Congestion.GetCongestionWindow()))
 }
 
 func (h *sentPacketHandler) isAmplificationLimited() bool {
@@ -1332,12 +1335,23 @@ func (h *sentPacketHandler) MigratedPath(now monotime.Time, initialMaxDatagramSi
 	for pn := range h.hist.PathProbes() {
 		h.hist.RemovePathProbe(pn)
 	}
-	h.congestion = congestion.NewRenoSender(h.rttStats, initialMaxDatagramSize, h.prague && enableECN, h.qlogger)
-	h.connStats.CongestionWindow.Store(uint64(h.congestion.GetCongestionWindow()))
+	h.Congestion = congestion.NewRenoSender(h.rttStats, initialMaxDatagramSize, h.prague && enableECN, h.qlogger)
+	h.connStats.CongestionWindow.Store(uint64(h.Congestion.GetCongestionWindow()))
 	if h.ecnTracker != nil {
 		h.enableECN = enableECN
 		h.ecnTracker.MigratedPath(oldPathDrainTime)
 	}
+	if c, ok := h.Congestion.(*congestion.RenoSender); ok {
+		h.Congestion = congestion.NewRenoSender(
+			h.rttStats,
+			initialMaxDatagramSize,
+			c.Isprague(),
+			h.qlogger,
+		)
+	} else {
+		h.Congestion.OnRetransmissionTimeout(true)
+	}
+	h.connStats.CongestionWindow.Store(uint64(h.Congestion.GetCongestionWindow()))
 	h.qlogRecoveryParametersSet(true)
 	if h.qlogger != nil {
 		h.qlogMetricsUpdated()
