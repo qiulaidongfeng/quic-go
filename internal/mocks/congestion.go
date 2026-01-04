@@ -191,52 +191,16 @@ func (c *MockSendAlgorithmMaybeExitSlowStartCall) DoAndReturn(f func()) *MockSen
 	return c
 }
 
-// OnCongestionEvent mocks base method.
-func (m *MockSendAlgorithm) OnCongestionEvent(number protocol.PacketNumber) {
-	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "OnCongestionEvent", number)
-}
-
-// OnCongestionEvent indicates an expected call of OnCongestionEvent.
-func (mr *MockSendAlgorithmMockRecorder) OnCongestionEvent(number any) *MockSendAlgorithmOnCongestionEventCall {
-	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "OnCongestionEvent", reflect.TypeOf((*MockSendAlgorithm)(nil).OnCongestionEvent), number)
-	return &MockSendAlgorithmOnCongestionEventCall{Call: call}
-}
-
-// MockSendAlgorithmOnCongestionEventCall wrap *gomock.Call
-type MockSendAlgorithmOnCongestionEventCall struct {
-	*gomock.Call
-}
-
-// Return rewrite *gomock.Call.Return
-func (c *MockSendAlgorithmOnCongestionEventCall) Return() *MockSendAlgorithmOnCongestionEventCall {
-	c.Call = c.Call.Return()
-	return c
-}
-
-// Do rewrite *gomock.Call.Do
-func (c *MockSendAlgorithmOnCongestionEventCall) Do(f func(protocol.PacketNumber)) *MockSendAlgorithmOnCongestionEventCall {
-	c.Call = c.Call.Do(f)
-	return c
-}
-
-// DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockSendAlgorithmOnCongestionEventCall) DoAndReturn(f func(protocol.PacketNumber)) *MockSendAlgorithmOnCongestionEventCall {
-	c.Call = c.Call.DoAndReturn(f)
-	return c
-}
-
 // OnECNCongestionEvent mocks base method.
-func (m *MockSendAlgorithm) OnECNCongestionEvent(largestAcked protocol.PacketNumber) {
+func (m *MockSendAlgorithm) OnECNCongestionEvent(largestAcked protocol.PacketNumber, lostBytes, priorInFlight protocol.ByteCount) {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "OnECNCongestionEvent", largestAcked)
+	m.ctrl.Call(m, "OnECNCongestionEvent", largestAcked, lostBytes, priorInFlight)
 }
 
 // OnECNCongestionEvent indicates an expected call of OnECNCongestionEvent.
-func (mr *MockSendAlgorithmMockRecorder) OnECNCongestionEvent(largestAcked any) *MockSendAlgorithmOnECNCongestionEventCall {
+func (mr *MockSendAlgorithmMockRecorder) OnECNCongestionEvent(largestAcked, lostBytes, priorInFlight any) *MockSendAlgorithmOnECNCongestionEventCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "OnECNCongestionEvent", reflect.TypeOf((*MockSendAlgorithm)(nil).OnECNCongestionEvent), largestAcked)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "OnECNCongestionEvent", reflect.TypeOf((*MockSendAlgorithm)(nil).OnECNCongestionEvent), largestAcked, lostBytes, priorInFlight)
 	return &MockSendAlgorithmOnECNCongestionEventCall{Call: call}
 }
 
@@ -252,13 +216,13 @@ func (c *MockSendAlgorithmOnECNCongestionEventCall) Return() *MockSendAlgorithmO
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockSendAlgorithmOnECNCongestionEventCall) Do(f func(protocol.PacketNumber)) *MockSendAlgorithmOnECNCongestionEventCall {
+func (c *MockSendAlgorithmOnECNCongestionEventCall) Do(f func(protocol.PacketNumber, protocol.ByteCount, protocol.ByteCount)) *MockSendAlgorithmOnECNCongestionEventCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockSendAlgorithmOnECNCongestionEventCall) DoAndReturn(f func(protocol.PacketNumber)) *MockSendAlgorithmOnECNCongestionEventCall {
+func (c *MockSendAlgorithmOnECNCongestionEventCall) DoAndReturn(f func(protocol.PacketNumber, protocol.ByteCount, protocol.ByteCount)) *MockSendAlgorithmOnECNCongestionEventCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
@@ -300,15 +264,15 @@ func (c *MockSendAlgorithmOnPacketAckedCall) DoAndReturn(f func(protocol.PacketN
 }
 
 // OnPacketSent mocks base method.
-func (m *MockSendAlgorithm) OnPacketSent(sentTime monotime.Time, packetNumber protocol.PacketNumber, bytes protocol.ByteCount, isRetransmittable bool) {
+func (m *MockSendAlgorithm) OnPacketSent(sentTime monotime.Time, bytesInFlight protocol.ByteCount, packetNumber protocol.PacketNumber, bytes protocol.ByteCount, isRetransmittable bool) {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "OnPacketSent", sentTime, packetNumber, bytes, isRetransmittable)
+	m.ctrl.Call(m, "OnPacketSent", sentTime, bytesInFlight, packetNumber, bytes, isRetransmittable)
 }
 
 // OnPacketSent indicates an expected call of OnPacketSent.
-func (mr *MockSendAlgorithmMockRecorder) OnPacketSent(sentTime, packetNumber, bytes, isRetransmittable any) *MockSendAlgorithmOnPacketSentCall {
+func (mr *MockSendAlgorithmMockRecorder) OnPacketSent(sentTime, bytesInFlight, packetNumber, bytes, isRetransmittable any) *MockSendAlgorithmOnPacketSentCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "OnPacketSent", reflect.TypeOf((*MockSendAlgorithm)(nil).OnPacketSent), sentTime, packetNumber, bytes, isRetransmittable)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "OnPacketSent", reflect.TypeOf((*MockSendAlgorithm)(nil).OnPacketSent), sentTime, bytesInFlight, packetNumber, bytes, isRetransmittable)
 	return &MockSendAlgorithmOnPacketSentCall{Call: call}
 }
 
@@ -324,13 +288,49 @@ func (c *MockSendAlgorithmOnPacketSentCall) Return() *MockSendAlgorithmOnPacketS
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockSendAlgorithmOnPacketSentCall) Do(f func(monotime.Time, protocol.PacketNumber, protocol.ByteCount, bool)) *MockSendAlgorithmOnPacketSentCall {
+func (c *MockSendAlgorithmOnPacketSentCall) Do(f func(monotime.Time, protocol.ByteCount, protocol.PacketNumber, protocol.ByteCount, bool)) *MockSendAlgorithmOnPacketSentCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockSendAlgorithmOnPacketSentCall) DoAndReturn(f func(monotime.Time, protocol.PacketNumber, protocol.ByteCount, bool)) *MockSendAlgorithmOnPacketSentCall {
+func (c *MockSendAlgorithmOnPacketSentCall) DoAndReturn(f func(monotime.Time, protocol.ByteCount, protocol.PacketNumber, protocol.ByteCount, bool)) *MockSendAlgorithmOnPacketSentCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
+// OnRetransmissionTimeout mocks base method.
+func (m *MockSendAlgorithm) OnRetransmissionTimeout(packetsRetransmitted bool) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "OnRetransmissionTimeout", packetsRetransmitted)
+}
+
+// OnRetransmissionTimeout indicates an expected call of OnRetransmissionTimeout.
+func (mr *MockSendAlgorithmMockRecorder) OnRetransmissionTimeout(packetsRetransmitted any) *MockSendAlgorithmOnRetransmissionTimeoutCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "OnRetransmissionTimeout", reflect.TypeOf((*MockSendAlgorithm)(nil).OnRetransmissionTimeout), packetsRetransmitted)
+	return &MockSendAlgorithmOnRetransmissionTimeoutCall{Call: call}
+}
+
+// MockSendAlgorithmOnRetransmissionTimeoutCall wrap *gomock.Call
+type MockSendAlgorithmOnRetransmissionTimeoutCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockSendAlgorithmOnRetransmissionTimeoutCall) Return() *MockSendAlgorithmOnRetransmissionTimeoutCall {
+	c.Call = c.Call.Return()
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockSendAlgorithmOnRetransmissionTimeoutCall) Do(f func(bool)) *MockSendAlgorithmOnRetransmissionTimeoutCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockSendAlgorithmOnRetransmissionTimeoutCall) DoAndReturn(f func(bool)) *MockSendAlgorithmOnRetransmissionTimeoutCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
@@ -408,17 +408,17 @@ func (c *MockSendAlgorithmSetMaxDatagramSizeCall) DoAndReturn(f func(protocol.By
 }
 
 // TimeUntilSend mocks base method.
-func (m *MockSendAlgorithm) TimeUntilSend() monotime.Time {
+func (m *MockSendAlgorithm) TimeUntilSend(bytesInFlight protocol.ByteCount) monotime.Time {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "TimeUntilSend")
+	ret := m.ctrl.Call(m, "TimeUntilSend", bytesInFlight)
 	ret0, _ := ret[0].(monotime.Time)
 	return ret0
 }
 
 // TimeUntilSend indicates an expected call of TimeUntilSend.
-func (mr *MockSendAlgorithmMockRecorder) TimeUntilSend() *MockSendAlgorithmTimeUntilSendCall {
+func (mr *MockSendAlgorithmMockRecorder) TimeUntilSend(bytesInFlight any) *MockSendAlgorithmTimeUntilSendCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TimeUntilSend", reflect.TypeOf((*MockSendAlgorithm)(nil).TimeUntilSend))
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TimeUntilSend", reflect.TypeOf((*MockSendAlgorithm)(nil).TimeUntilSend), bytesInFlight)
 	return &MockSendAlgorithmTimeUntilSendCall{Call: call}
 }
 
@@ -434,13 +434,13 @@ func (c *MockSendAlgorithmTimeUntilSendCall) Return(arg0 monotime.Time) *MockSen
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockSendAlgorithmTimeUntilSendCall) Do(f func() monotime.Time) *MockSendAlgorithmTimeUntilSendCall {
+func (c *MockSendAlgorithmTimeUntilSendCall) Do(f func(protocol.ByteCount) monotime.Time) *MockSendAlgorithmTimeUntilSendCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockSendAlgorithmTimeUntilSendCall) DoAndReturn(f func() monotime.Time) *MockSendAlgorithmTimeUntilSendCall {
+func (c *MockSendAlgorithmTimeUntilSendCall) DoAndReturn(f func(protocol.ByteCount) monotime.Time) *MockSendAlgorithmTimeUntilSendCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
