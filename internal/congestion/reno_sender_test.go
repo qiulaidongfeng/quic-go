@@ -22,7 +22,7 @@ const (
 )
 
 type testRenoSender struct {
-	sender        *renoSender
+	sender        *RenoSender
 	now           monotime.Time
 	rttStats      *utils.RTTStats
 	bytesInFlight protocol.ByteCount
@@ -47,7 +47,7 @@ func newTestRenoSender() *testRenoSender {
 func (s *testRenoSender) SendAvailableSendWindow() int {
 	var packetsSent int
 	for s.sender.CanSend(s.bytesInFlight) {
-		s.sender.OnPacketSent(s.now, s.nextPN, maxDatagramSize, true)
+		s.sender.OnPacketSent(s.now, 0, s.nextPN, maxDatagramSize, true)
 		s.nextPN++
 		packetsSent++
 		s.bytesInFlight += maxDatagramSize
@@ -60,7 +60,7 @@ func (s *testRenoSender) AckNPackets(n int) {
 	s.sender.MaybeExitSlowStart()
 	for range n {
 		s.largestAcked++
-		s.sender.OnPacketAcked(s.largestAcked, maxDatagramSize, s.bytesInFlight)
+		s.sender.OnPacketAcked(s.largestAcked, maxDatagramSize, s.bytesInFlight, s.now)
 	}
 	s.bytesInFlight -= protocol.ByteCount(n) * maxDatagramSize
 	s.now = s.now.Add(time.Millisecond)
@@ -69,13 +69,13 @@ func (s *testRenoSender) AckNPackets(n int) {
 func (s *testRenoSender) LoseNPackets(n int) {
 	for range n {
 		s.largestAcked++
-		s.sender.OnCongestionEvent(s.largestAcked)
+		s.sender.OnCongestionEvent(s.largestAcked, 0, 0)
 	}
 	s.bytesInFlight -= protocol.ByteCount(n) * maxDatagramSize
 }
 
 func (s *testRenoSender) LosePacket(pn protocol.PacketNumber) {
-	s.sender.OnCongestionEvent(pn)
+	s.sender.OnCongestionEvent(pn, 0, 0)
 	s.bytesInFlight -= maxDatagramSize
 }
 
@@ -86,7 +86,7 @@ func TestRenoSenderStartup(t *testing.T) {
 	require.Equal(t, defaultWindowTCP, sender.sender.GetCongestionWindow())
 
 	// Make sure we can send.
-	require.Zero(t, sender.sender.TimeUntilSend())
+	require.Zero(t, sender.sender.TimeUntilSend(sender.bytesInFlight))
 	require.True(t, sender.sender.CanSend(sender.bytesInFlight))
 
 	// And that window is un-affected.
@@ -109,7 +109,7 @@ func TestRenoSenderPacing(t *testing.T) {
 	sender.AckNPackets(1)
 
 	// Check that we can't send immediately due to pacing
-	delay := sender.sender.TimeUntilSend()
+	delay := sender.sender.TimeUntilSend(sender.bytesInFlight)
 	require.NotZero(t, delay)
 	require.Less(t, delay.Sub(sender.now), time.Hour)
 }
@@ -123,14 +123,14 @@ func TestRenoSenderPacingRate(t *testing.T) {
 
 	// Exhaust the burst allowance before checking the pacing rate.
 	for pn := protocol.PacketNumber(0); sender.HasPacingBudget(now); pn++ {
-		sender.OnPacketSent(now, pn, maxDatagramSize, true)
+		sender.OnPacketSent(now, 0, pn, maxDatagramSize, true)
 	}
-	require.Equal(t, rtt/(2*initialCongestionWindow), sender.TimeUntilSend().Sub(now))
+	require.Equal(t, rtt/(2*initialCongestionWindow), sender.TimeUntilSend(0).Sub(now))
 
-	sender.OnCongestionEvent(0)
-	require.False(t, sender.inSlowStart())
+	sender.OnCongestionEvent(0, 0, 0)
+	require.False(t, sender.InSlowStart())
 	wantDelay := float64(rtt) * float64(maxDatagramSize) / (1.25 * float64(sender.GetCongestionWindow()))
-	require.InDelta(t, wantDelay, float64(sender.TimeUntilSend().Sub(now)), float64(time.Microsecond))
+	require.InDelta(t, wantDelay, float64(sender.TimeUntilSend(0).Sub(now)), float64(time.Microsecond))
 }
 
 func TestRenoSenderPacingInitialPacketSize(t *testing.T) {
@@ -141,9 +141,9 @@ func TestRenoSenderPacingInitialPacketSize(t *testing.T) {
 	sender := NewRenoSender(rttStats, size, nil)
 
 	for pn := protocol.PacketNumber(0); sender.HasPacingBudget(now); pn++ {
-		sender.OnPacketSent(now, pn, size, true)
+		sender.OnPacketSent(now, 0, pn, size, true)
 	}
-	require.True(t, sender.HasPacingBudget(sender.TimeUntilSend()))
+	require.True(t, sender.HasPacingBudget(sender.TimeUntilSend(0)))
 }
 
 func TestRenoSenderApplicationLimitedSlowStart(t *testing.T) {
@@ -151,7 +151,7 @@ func TestRenoSenderApplicationLimitedSlowStart(t *testing.T) {
 
 	// At startup make sure we can send.
 	require.True(t, sender.sender.CanSend(0))
-	require.Zero(t, sender.sender.TimeUntilSend())
+	require.Zero(t, sender.sender.TimeUntilSend(0))
 
 	// Send exactly 10 packets and ensure the CWND ends at 14 packets.
 	const numberOfAcks = 5
@@ -171,7 +171,7 @@ func TestRenoSenderExponentialSlowStart(t *testing.T) {
 
 	// At startup make sure we can send.
 	require.True(t, sender.sender.CanSend(0))
-	require.Zero(t, sender.sender.TimeUntilSend())
+	require.Zero(t, sender.sender.TimeUntilSend(0))
 
 	const numberOfAcks = 20
 	for range numberOfAcks {
@@ -386,7 +386,7 @@ func TestRenoSenderSpuriousLossAfterWindowGrowth(t *testing.T) {
 	window := sender.sender.GetCongestionWindow()
 	sender.sender.OnSpuriousLoss(1)
 	require.Equal(t, window, sender.sender.GetCongestionWindow())
-	require.False(t, sender.sender.inSlowStart())
+	require.False(t, sender.sender.InSlowStart())
 	require.Zero(t, sender.sender.undoState)
 }
 
@@ -405,7 +405,7 @@ func TestRenoSenderSpuriousLossWithECN(t *testing.T) {
 			window := sender.sender.GetCongestionWindow()
 			sender.sender.OnSpuriousLoss(1)
 			require.Equal(t, window, sender.sender.GetCongestionWindow())
-			require.False(t, sender.sender.inSlowStart())
+			require.False(t, sender.sender.InSlowStart())
 		})
 	}
 }
@@ -414,12 +414,12 @@ func TestRenoSenderQlogStateTriggers(t *testing.T) {
 	var rec events.Recorder
 	sender := newRenoSender(&utils.RTTStats{}, maxDatagramSize, defaultWindowTCP, &rec)
 	now := monotime.Now()
-	sender.OnPacketSent(now, 1, maxDatagramSize, true)
+	sender.OnPacketSent(now, 0, 1, maxDatagramSize, true)
 	sender.OnECNCongestionEvent(1)
-	sender.OnPacketSent(now, 2, maxDatagramSize, true)
-	sender.OnPacketAcked(2, maxDatagramSize, maxDatagramSize) // ends recovery
-	sender.OnPacketSent(now, 3, maxDatagramSize, true)
-	sender.OnCongestionEvent(3)
+	sender.OnPacketSent(now, 0, 2, maxDatagramSize, true)
+	sender.OnPacketAcked(2, maxDatagramSize, maxDatagramSize, now) // ends recovery
+	sender.OnPacketSent(now, 0, 3, maxDatagramSize, true)
+	sender.OnCongestionEvent(3, 0, 0)
 	sender.OnSpuriousLoss(3)
 	require.Equal(t, []qlogwriter.Event{
 		qlog.CongestionStateUpdated{State: qlog.CongestionStateSlowStart},
@@ -480,19 +480,19 @@ func TestRenoSenderSmallPackets(t *testing.T) {
 	const size = 100
 	sender := newRenoSender(&utils.RTTStats{}, maxDatagramSize, defaultWindowTCP, nil)
 	// slow start increases the window by the acked bytes
-	sender.OnPacketAcked(1, size, defaultWindowTCP)
+	sender.OnPacketAcked(1, size, defaultWindowTCP, sender.pacer.lastSentTime)
 	require.Equal(t, defaultWindowTCP+size, sender.GetCongestionWindow())
 
 	// congestion avoidance increases the window by maxDatagramSize per window of acked bytes
-	sender.OnCongestionEvent(2)
+	sender.OnCongestionEvent(2, 0, 0)
 	window := sender.GetCongestionWindow()
 	pn := protocol.PacketNumber(2)
 	for range window / size {
 		pn++
-		sender.OnPacketAcked(pn, size, window)
+		sender.OnPacketAcked(pn, size, window, sender.pacer.lastSentTime)
 	}
 	require.Equal(t, window, sender.GetCongestionWindow())
-	sender.OnPacketAcked(pn+1, size, window)
+	sender.OnPacketAcked(pn+1, size, window, sender.pacer.lastSentTime)
 	require.Equal(t, window+maxDatagramSize, sender.GetCongestionWindow())
 }
 
@@ -521,7 +521,7 @@ func TestRenoSenderSlowStartsUpToMaximumCongestionWindow(t *testing.T) {
 
 	for i := 1; i < protocol.MaxCongestionWindowPackets; i++ {
 		sender.MaybeExitSlowStart()
-		sender.OnPacketAcked(protocol.PacketNumber(i), maxDatagramSize, sender.GetCongestionWindow())
+		sender.OnPacketAcked(protocol.PacketNumber(i), maxDatagramSize, sender.GetCongestionWindow(), sender.pacer.lastSentTime)
 	}
 	require.Equal(t, initialMaxCongestionWindow, sender.GetCongestionWindow())
 }
@@ -542,7 +542,7 @@ func TestRenoSenderSlowStartsPacketSizeIncrease(t *testing.T) {
 	const packetSize = initialMaxDatagramSize + 100
 	sender.SetMaxDatagramSize(packetSize)
 	for i := 1; i < protocol.MaxCongestionWindowPackets; i++ {
-		sender.OnPacketAcked(protocol.PacketNumber(i), packetSize, sender.GetCongestionWindow())
+		sender.OnPacketAcked(protocol.PacketNumber(i), packetSize, sender.GetCongestionWindow(), sender.pacer.lastSentTime)
 	}
 	const maxCwnd = protocol.MaxCongestionWindowPackets * packetSize
 	require.Greater(t, sender.GetCongestionWindow(), maxCwnd)
