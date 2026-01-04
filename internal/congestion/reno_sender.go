@@ -44,7 +44,7 @@ func (s *renoUndoState) ReduceWindow(reduction float64) {
 	s.slowStartThreshold = s.congestionWindow
 }
 
-type renoSender struct {
+type RenoSender struct {
 	hybridSlowStart hybridSlowStart
 	rttStats        *utils.RTTStats
 	pacer           *pacer
@@ -79,7 +79,7 @@ type renoSender struct {
 	qlogger   qlogwriter.Recorder
 }
 
-var _ SendAlgorithm = &renoSender{}
+var _ SendAlgorithm = &RenoSender{}
 
 // NewRenoSender makes a new Reno sender.
 // With prague, it responds to ECN like Prague, and to loss like Reno.
@@ -88,7 +88,7 @@ func NewRenoSender(
 	initialMaxDatagramSize protocol.ByteCount,
 	prague bool,
 	qlogger qlogwriter.Recorder,
-) *renoSender {
+) *RenoSender {
 	return newRenoSender(
 		rttStats,
 		initialMaxDatagramSize,
@@ -104,8 +104,8 @@ func newRenoSender(
 	initialCongestionWindow protocol.ByteCount,
 	prague bool,
 	qlogger qlogwriter.Recorder,
-) *renoSender {
-	c := &renoSender{
+) *RenoSender {
+	c := &RenoSender{
 		rttStats:                 rttStats,
 		largestSent:              protocol.InvalidPacketNumber,
 		largestAcked:             protocol.InvalidPacketNumber,
@@ -129,54 +129,52 @@ func newRenoSender(
 }
 
 // TimeUntilSend returns when the next packet should be sent.
-func (c *renoSender) TimeUntilSend() monotime.Time {
+func (c *RenoSender) TimeUntilSend(_ protocol.ByteCount) monotime.Time {
 	return c.pacer.TimeUntilSend(c.pacingRate())
 }
 
-func (c *renoSender) HasPacingBudget(now monotime.Time) bool {
+func (c *RenoSender) HasPacingBudget(now monotime.Time) bool {
 	return c.pacer.Budget(now, c.pacingRate()) >= c.maxDatagramSize
 }
 
-func (c *renoSender) maxCongestionWindow() protocol.ByteCount {
+func (c *RenoSender) maxCongestionWindow() protocol.ByteCount {
 	return c.maxDatagramSize * protocol.MaxCongestionWindowPackets
 }
 
-func (c *renoSender) minCongestionWindow() protocol.ByteCount {
+func (c *RenoSender) minCongestionWindow() protocol.ByteCount {
 	return c.maxDatagramSize * minCongestionWindowPackets
 }
 
-func (c *renoSender) OnPacketSent(
+func (c *RenoSender) OnPacketSent(
 	sentTime monotime.Time,
-	pn protocol.PacketNumber,
-	bytes protocol.ByteCount,
-	isRetransmittable bool,
+	bytesInFlight protocol.ByteCount, packetNumber protocol.PacketNumber, bytes protocol.ByteCount, isRetransmittable bool,
 ) {
 	c.pacer.SentPacket(sentTime, bytes, c.pacingRate())
 	if !isRetransmittable {
 		return
 	}
-	c.largestSent = pn
-	c.hybridSlowStart.OnPacketSent(pn)
+	c.largestSent = packetNumber
+	c.hybridSlowStart.OnPacketSent(packetNumber)
 }
 
-func (c *renoSender) CanSend(bytesInFlight protocol.ByteCount) bool {
+func (c *RenoSender) CanSend(bytesInFlight protocol.ByteCount) bool {
 	return bytesInFlight < c.congestionWindow
 }
 
-func (c *renoSender) inRecovery() bool {
+func (c *RenoSender) inRecovery() bool {
 	return c.largestAcked != protocol.InvalidPacketNumber && c.largestAcked <= c.largestSentAtLastCutback
 }
 
-func (c *renoSender) inSlowStart() bool {
+func (c *RenoSender) InSlowStart() bool {
 	return c.congestionWindow < c.slowStartThreshold
 }
 
-func (c *renoSender) GetCongestionWindow() protocol.ByteCount {
+func (c *RenoSender) GetCongestionWindow() protocol.ByteCount {
 	return c.congestionWindow
 }
 
-func (c *renoSender) MaybeExitSlowStart() {
-	if c.inSlowStart() &&
+func (c *RenoSender) MaybeExitSlowStart() {
+	if c.InSlowStart() &&
 		c.hybridSlowStart.ShouldExitSlowStart(c.rttStats.LatestRTT(), c.rttStats.MinRTT(), c.congestionWindow/c.maxDatagramSize) {
 		// exit slow start
 		c.slowStartThreshold = c.congestionWindow
@@ -184,7 +182,7 @@ func (c *renoSender) MaybeExitSlowStart() {
 	}
 }
 
-func (c *renoSender) OnPacketAcked(pn protocol.PacketNumber, ackedBytes, priorInFlight protocol.ByteCount, eventTime monotime.Time) {
+func (c *RenoSender) OnPacketAcked(pn protocol.PacketNumber, ackedBytes, priorInFlight protocol.ByteCount, eventTime monotime.Time) {
 	c.largestAcked = max(pn, c.largestAcked)
 	if c.prague != nil {
 		ackedBytes = c.prague.OnPacketAcked(pn, ackedBytes, c.largestSent, eventTime)
@@ -193,16 +191,16 @@ func (c *renoSender) OnPacketAcked(pn protocol.PacketNumber, ackedBytes, priorIn
 		return
 	}
 	c.maybeIncreaseCwnd(ackedBytes, priorInFlight)
-	if c.inSlowStart() {
+	if c.InSlowStart() {
 		c.hybridSlowStart.OnPacketAcked(pn)
 	}
 }
 
-func (c *renoSender) OnCongestionEvent(pn protocol.PacketNumber) {
-	c.onCongestionEvent(pn, "packet_loss")
+func (c *RenoSender) OnCongestionEvent(largestAcked protocol.PacketNumber, lostBytes protocol.ByteCount, priorInFlight protocol.ByteCount) {
+	c.onCongestionEvent(largestAcked, "packet_loss")
 }
 
-func (c *renoSender) OnECNCongestionEvent(largestAcked protocol.PacketNumber, newECNCE int64, now monotime.Time) {
+func (c *RenoSender) OnECNCongestionEvent(largestAcked protocol.PacketNumber, newECNCE int64, now monotime.Time) {
 	if c.prague == nil {
 		c.onCongestionEvent(largestAcked, "ecn_ce")
 		return
@@ -222,7 +220,7 @@ func (c *renoSender) OnECNCongestionEvent(largestAcked protocol.PacketNumber, ne
 	c.maybeQlogStateChange(qlog.CongestionStateCongestionAvoidance, "ecn_ce")
 }
 
-func (c *renoSender) onCongestionEvent(pn protocol.PacketNumber, trigger string) {
+func (c *RenoSender) onCongestionEvent(pn protocol.PacketNumber, trigger string) {
 	// TCP NewReno (RFC6582) says that once a loss occurs, any losses in packets
 	// already sent should be treated as a single loss event, since it's expected.
 	if pn <= c.largestSentAtLastCutback {
@@ -251,7 +249,7 @@ func (c *renoSender) onCongestionEvent(pn protocol.PacketNumber, trigger string)
 	c.bytesAcked = 0
 }
 
-func (c *renoSender) OnSpuriousLoss(pn protocol.PacketNumber) {
+func (c *RenoSender) OnSpuriousLoss(pn protocol.PacketNumber) {
 	if !c.undoState.IsActive() {
 		return
 	}
@@ -277,7 +275,7 @@ func (c *renoSender) OnSpuriousLoss(pn protocol.PacketNumber) {
 	switch {
 	case c.inRecovery():
 		c.maybeQlogStateChange(qlog.CongestionStateRecovery, "spurious_loss")
-	case c.inSlowStart():
+	case c.InSlowStart():
 		c.maybeQlogStateChange(qlog.CongestionStateSlowStart, "spurious_loss")
 	default:
 		c.maybeQlogStateChange(qlog.CongestionStateCongestionAvoidance, "spurious_loss")
@@ -286,7 +284,7 @@ func (c *renoSender) OnSpuriousLoss(pn protocol.PacketNumber) {
 
 // Called when we receive an ack. Normal TCP tracks how many packets one ack
 // represents, but quic has a separate ack for each packet.
-func (c *renoSender) maybeIncreaseCwnd(ackedBytes, priorInFlight protocol.ByteCount) {
+func (c *RenoSender) maybeIncreaseCwnd(ackedBytes, priorInFlight protocol.ByteCount) {
 	// Do not increase the congestion window unless the sender is close to using
 	// the current window.
 	if !c.isCwndLimited(priorInFlight) {
@@ -296,7 +294,7 @@ func (c *renoSender) maybeIncreaseCwnd(ackedBytes, priorInFlight protocol.ByteCo
 	if c.congestionWindow >= c.maxCongestionWindow() {
 		return
 	}
-	if c.inSlowStart() {
+	if c.InSlowStart() {
 		c.congestionWindow += ackedBytes
 		c.maybeQlogStateChange(qlog.CongestionStateSlowStart, "")
 		return
@@ -315,17 +313,17 @@ func (c *renoSender) maybeIncreaseCwnd(ackedBytes, priorInFlight protocol.ByteCo
 	}
 }
 
-func (c *renoSender) isCwndLimited(bytesInFlight protocol.ByteCount) bool {
+func (c *RenoSender) isCwndLimited(bytesInFlight protocol.ByteCount) bool {
 	if bytesInFlight >= c.congestionWindow {
 		return true
 	}
 	availableBytes := c.congestionWindow - bytesInFlight
-	slowStartLimited := c.inSlowStart() && bytesInFlight > c.congestionWindow/2
+	slowStartLimited := c.InSlowStart() && bytesInFlight > c.congestionWindow/2
 	return slowStartLimited || availableBytes <= maxBurstPackets*c.maxDatagramSize
 }
 
 // bandwidthEstimate returns the current bandwidth estimate
-func (c *renoSender) bandwidthEstimate() bandwidth {
+func (c *RenoSender) bandwidthEstimate() bandwidth {
 	srtt := c.rttStats.SmoothedRTT()
 	if srtt == 0 {
 		// This should never happen, but if it does, avoid division by zero.
@@ -334,7 +332,7 @@ func (c *renoSender) bandwidthEstimate() bandwidth {
 	return bandwidthFromDelta(c.congestionWindow, srtt)
 }
 
-func (c *renoSender) pacingRate() bandwidth {
+func (c *RenoSender) pacingRate() bandwidth {
 	// Section 2.5.1 of draft-briscoe-iccrg-prague-congestion-control-04
 	if c.prague != nil {
 		if c.congestionWindow < c.slowStartThreshold/2 {
@@ -343,7 +341,7 @@ func (c *renoSender) pacingRate() bandwidth {
 		return c.bandwidthEstimate()
 	}
 
-	if c.inSlowStart() {
+	if c.InSlowStart() {
 		// Allow slow start to double the sending rate every RTT.
 		return 2 * c.bandwidthEstimate()
 	}
@@ -351,7 +349,7 @@ func (c *renoSender) pacingRate() bandwidth {
 	return c.bandwidthEstimate() * 5 / 4
 }
 
-func (c *renoSender) maybeQlogStateChange(new qlog.CongestionState, trigger string) {
+func (c *RenoSender) maybeQlogStateChange(new qlog.CongestionState, trigger string) {
 	if c.qlogger == nil || new == c.lastState {
 		return
 	}
@@ -359,11 +357,27 @@ func (c *renoSender) maybeQlogStateChange(new qlog.CongestionState, trigger stri
 	c.lastState = new
 }
 
-func (c *renoSender) SetMaxDatagramSize(s protocol.ByteCount) {
+func (c *RenoSender) SetMaxDatagramSize(s protocol.ByteCount) {
 	cwndIsMinCwnd := c.congestionWindow == c.minCongestionWindow()
 	c.maxDatagramSize = s
 	if cwndIsMinCwnd {
 		c.congestionWindow = c.minCongestionWindow()
 	}
 	c.pacer.SetMaxDatagramSize(s)
+}
+
+// OnRetransmissionTimeout is called on an retransmission timeout
+func (c *RenoSender) OnRetransmissionTimeout(packetsRetransmitted bool) {
+	c.largestSentAtLastCutback = protocol.InvalidPacketNumber
+	c.undoState.Reset()
+	if !packetsRetransmitted {
+		return
+	}
+	c.hybridSlowStart.Restart()
+	c.slowStartThreshold = c.congestionWindow / 2
+	c.congestionWindow = c.minCongestionWindow()
+}
+
+func (c *RenoSender) Isprague() bool {
+	return c.prague != nil
 }

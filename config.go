@@ -101,6 +101,10 @@ func populateConfig(config *Config) *Config {
 	if initialPacketSize > 0 && initialPacketSize < protocol.MinInitialPacketSize {
 		initialPacketSize = protocol.MinInitialPacketSize
 	}
+	if config.Congestion == nil {
+		config.Congestion = func() SendAlgorithmWithDebugInfos { return nil }
+	}
+
 	return &Config{
 		GetConfigForClient:               config.GetConfigForClient,
 		Versions:                         versions,
@@ -123,5 +127,6 @@ func populateConfig(config *Config) *Config {
 		CongestionControl:                config.CongestionControl,
 		Allow0RTT:                        config.Allow0RTT,
 		Tracer:                           config.Tracer,
+		Congestion:                       config.Congestion,
 	}
 }
