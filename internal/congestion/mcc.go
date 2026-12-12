@@ -120,7 +120,9 @@ func (b *MCCSender) TimeUntilSend(bytesInFlight protocol.ByteCount) monotime.Tim
 }
 
 func (b *MCCSender) OnPacketSent(sentTime monotime.Time, bytesInFlight protocol.ByteCount, packetNumber protocol.PacketNumber, bytes protocol.ByteCount, isRetransmittable bool) {
-	b.sentTimes[packetNumber] = sentTime
+	if isRetransmittable {
+		b.sentTimes[packetNumber] = sentTime
+	}
 	b.nextSendTime = sentTime + monotime.Time(float64(bytes)*float64(time.Second)/(float64(b.bdpLimitFactor)*float64(b.pacing_rate)))
 }
 

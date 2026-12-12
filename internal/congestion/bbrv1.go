@@ -92,7 +92,9 @@ func (b *BBRv1Sender) TimeUntilSend(bytesInFlight protocol.ByteCount) monotime.T
 }
 
 func (b *BBRv1Sender) OnPacketSent(sentTime monotime.Time, bytesInFlight protocol.ByteCount, packetNumber protocol.PacketNumber, bytes protocol.ByteCount, isRetransmittable bool) {
-	b.sentTimes[packetNumber] = sentTime
+	if isRetransmittable {
+		b.sentTimes[packetNumber] = sentTime
+	}
 	b.nextSendTime = sentTime + monotime.Time(float64(bytes)*float64(time.Second)/(b.pacing_gain*float64(b.maxBandwidth)))
 }
 
